@@ -322,3 +322,170 @@ Block #5:
 ## Diagram Plot 
 
 ![Pacurion Pallet Price Index over Time](20250425151631-ppi-plot.png)
+
+---
+
+## Docker Deployment
+
+The application ships with a `Dockerfile` and a `docker-compose.yml` for
+containerised, reproducible execution.
+
+### Architecture overview
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  Docker host                                            │
+│                                                         │
+│  ┌─────────────────────────┐                            │
+│  │  ppi container          │                            │
+│  │  /app  (image layer)    │                            │
+│  │    ├── *.py             │                            │
+│  │    └── requirements.txt │                            │
+│  │                         │    Named volume            │
+│  │  /data  ◄───────────────┼──► ppi_blockchain_data     │
+│  │    ├── anon_data.json   │       (persisted on host)  │
+│  │    ├── blockchain_*.json│                            │
+│  │    ├── blockchain.log   │                            │
+│  │    ├── audit_log.txt    │                            │
+│  │    └── *.png            │                            │
+│  └─────────────────────────┘                            │
+└─────────────────────────────────────────────────────────┘
+```
+
+### Files and folders subject to backup
+
+| Path (inside container) | Content | Persistence |
+|---|---|---|
+| `/data/anonymized_data_specific.json` | Input price data (JSON) | Volume |
+| `/data/blockchain_<timestamp>.json` | Blockchain state (one file per run) | Volume |
+| `/data/blockchain.log` | Application log | Volume |
+| `/data/audit_log.txt` | Immutable audit trail | Volume |
+| `/data/*.png` | Generated price-index charts | Volume |
+| `/app/*.py` | Application source code | Image (re-build to update) |
+| `/app/requirements.txt` | Python dependencies | Image (re-build to update) |
+
+### Quick start
+
+```bash
+# 1. Build the image
+docker compose build
+
+# 2. Run the blockchain processor (first run seeds /data from the image)
+docker compose up ppi
+
+# 3. Generate the price-index chart
+docker compose run ppi plot
+
+# 4. Interactive shell for inspection/debugging
+docker compose run ppi bash
+```
+
+---
+
+## Backup and Recovery Strategy (Docker runtime)
+
+### Strategy overview
+
+| Layer | What | How | Frequency |
+|---|---|---|---|
+| **Source** | Python scripts, Dockerfile, requirements | Git (version-controlled) | On every commit |
+| **Input data** | `anonymized_data_specific.json` | Included in Docker image + backed up by `backup.sh` | On every backup run |
+| **Blockchain state** | `blockchain_<timestamp>.json` files | Docker volume snapshot via `backup.sh` | At least daily (cron) |
+| **Audit trail** | `audit_log.txt`, `blockchain.log` | Docker volume snapshot via `backup.sh` | At least daily (cron) |
+| **Charts** | `*.png` output files | Docker volume snapshot via `backup.sh` | At least daily (cron) |
+
+### Backup script
+
+`backup/backup.sh` takes a consistent snapshot of both the source files and the
+`ppi_blockchain_data` Docker volume, and writes a compressed archive to
+`backup/backups/`.
+
+```bash
+# Default: back up everything, keep last 7 archives
+./backup/backup.sh
+
+# Keep last 14 archives instead
+./backup/backup.sh -k 14
+
+# Use a custom destination directory
+./backup/backup.sh -d /mnt/nas/ppi_backups
+
+# Back up a differently named volume
+./backup/backup.sh -v my_custom_volume_name
+```
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `-d <dir>` | Backup destination directory | `./backup/backups` |
+| `-v <name>` | Docker volume name | `ppi_blockchain_data` |
+| `-k <n>` | Keep last *n* archives (0 = keep all) | `7` |
+
+Each run produces one archive:
+```
+backup/backups/2025-06-01_03-00-00_ppi_backup.tar.gz
+```
+
+The archive contains two sub-trees:
+```
+source/   – application source files (Python, Dockerfile, etc.)
+data/
+  └── volume.tar.gz  – full snapshot of the /data Docker volume
+```
+
+### Recovery script
+
+`backup/restore.sh` recreates the Docker volume from an archive.
+
+```bash
+# Restore everything from the most recent backup
+./backup/restore.sh latest
+
+# Restore from a specific archive
+./backup/restore.sh backup/backups/2025-06-01_03-00-00_ppi_backup.tar.gz
+
+# Restore the Docker volume only (skip source files)
+./backup/restore.sh -D latest
+
+# Restore source files only (skip volume)
+./backup/restore.sh -s latest
+
+# Non-interactive (no confirmation prompts) – suitable for automation
+./backup/restore.sh -f latest
+```
+
+**Full recovery procedure**
+
+```bash
+# 1. Stop all containers
+docker compose down
+
+# 2. Restore the volume and source files from the latest backup
+./backup/restore.sh latest
+
+# 3. Rebuild the image (if source files were changed)
+docker compose build
+
+# 4. Restart the application
+docker compose up ppi
+```
+
+### Automated backups (cron example)
+
+Add a daily 3 AM cron job on the Docker host:
+
+```cron
+0 3 * * * /absolute/path/to/backup/backup.sh -d /mnt/nas/ppi_backups -k 30 >> /var/log/ppi_backup.log 2>&1
+```
+
+### Off-site / cloud backup
+
+For production environments, copy archives to an S3-compatible store after each
+local backup:
+
+```bash
+# Example: sync to an S3 bucket after running backup.sh
+./backup/backup.sh -d /tmp/ppi_backup_staging
+aws s3 sync /tmp/ppi_backup_staging s3://my-bucket/ppi-backups/ --delete
+```

@@ -1,0 +1,3 @@
+# backup/backups/.gitkeep
+# This directory is intentionally empty and managed by backup.sh / restore.sh.
+# Backup archives (*_ppi_backup.tar.gz) are NOT committed to version control.
