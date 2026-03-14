@@ -1,1 +1,23 @@
 anonymized_data_specific.json
+
+# Runtime-generated blockchain artefacts
+blockchain_*.json
+blockchain.json
+blockchain.log
+audit_log.txt
+
+# Generated charts
+*.png
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Backup archives (large binary files – stored outside VCS)
+backup/backups/*.tar.gz

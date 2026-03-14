@@ -1,0 +1,58 @@
+# docker-compose.yml – Pallet Price Index Zero-Trust Blockchain
+#
+# Services
+# ────────
+#  ppi           Main blockchain processing container (default command: run)
+#  ppi-plot      Plotting-only variant (command: plot)
+#
+# Named volumes
+# ─────────────
+#  ppi_blockchain_data   Persists ALL runtime artefacts:
+#                          anonymized_data_specific.json  (input data)
+#                          blockchain_<timestamp>.json    (blockchain state)
+#                          blockchain.log                 (application log)
+#                          audit_log.txt                  (audit trail)
+#                          *.png                          (generated charts)
+#
+# Quick start
+# ───────────
+#  docker compose up ppi          # process blockchain
+#  docker compose run ppi plot    # generate price-index chart
+#  docker compose run ppi bash    # interactive shell for debugging
+
+services:
+  ppi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ppi_zero_trust_blockchain:latest
+    container_name: ppi_blockchain
+    restart: "no"
+    command: run
+    volumes:
+      - ppi_blockchain_data:/data
+    environment:
+      - TZ=Europe/Berlin
+    # Resource limits – adjust for your host
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 512M
+
+  ppi-plot:
+    image: ppi_zero_trust_blockchain:latest
+    container_name: ppi_plot
+    restart: "no"
+    command: plot
+    volumes:
+      - ppi_blockchain_data:/data
+    environment:
+      - TZ=Europe/Berlin
+    depends_on:
+      ppi:
+        condition: service_completed_successfully
+
+volumes:
+  ppi_blockchain_data:
+    driver: local
